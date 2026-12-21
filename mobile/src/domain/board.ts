@@ -1,9 +1,22 @@
 export interface BoardSample {
   value: number;
   verifiedGood: boolean;
+  key: BoardMatchKey;
+}
+
+export interface BoardMatchKey {
+  model: string;
+  boardRevision: string;
+  testPoint: string;
+  mode: string;
+  boardState: string;
+  unit: string;
 }
 
 export function percentile(sortedValues: number[], percentileValue: number): number | null {
+  if (percentileValue < 0 || percentileValue > 1) {
+    throw new RangeError('Percentile must be between 0 and 1.');
+  }
   if (!sortedValues.length) return null;
   const position = (sortedValues.length - 1) * percentileValue;
   const lower = Math.floor(position);
@@ -13,14 +26,30 @@ export function percentile(sortedValues: number[], percentileValue: number): num
   return sortedValues[lower] * (1 - weight) + sortedValues[upper] * weight;
 }
 
-export function boardStats(samples: BoardSample[]) {
+export function boardStats(samples: BoardSample[], key: BoardMatchKey) {
   const values = samples
-    .filter((sample) => sample.verifiedGood)
+    .filter(
+      (sample) =>
+        sample.verifiedGood &&
+        Number.isFinite(sample.value) &&
+        sample.key.model === key.model &&
+        sample.key.boardRevision === key.boardRevision &&
+        sample.key.testPoint === key.testPoint &&
+        sample.key.mode === key.mode &&
+        sample.key.boardState === key.boardState &&
+        sample.key.unit === key.unit,
+    )
     .map((sample) => sample.value)
     .sort((a, b) => a - b);
 
   if (values.length < 5) {
-    return { status: 'insufficient' as const, count: values.length, median: null, p10: null, p90: null };
+    return {
+      status: 'insufficient' as const,
+      count: values.length,
+      median: null,
+      p10: null,
+      p90: null,
+    };
   }
 
   return {
