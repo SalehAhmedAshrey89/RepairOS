@@ -4,6 +4,7 @@
 
 - Node.js 20 أو أحدث.
 - npm.
+- Python 3 (لاختبارات مخطط SQLite فقط).
 - Expo Go متوافق مع SDK 58.
 
 ## التثبيت والتشغيل
@@ -12,6 +13,8 @@
 cd /root/repairos-mobile-v3
 npm install
 npm run check
+npm test
+npm run test:db
 npx expo start --tunnel
 ```
 

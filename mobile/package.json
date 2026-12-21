@@ -22,6 +22,8 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -30,6 +32,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "check": "tsc --noEmit",
+    "test": "tsc --project tsconfig.domain-tests.json && node --test tests/*.test.mjs",
+    "test:db": "python scripts/check_database.py",
     "lint": "expo lint"
   },
   "private": true
