@@ -1,6 +1,8 @@
-import { withTransaction } from '../db/database';
+import { getDatabase, withTransaction } from '../db/database';
+import { createLocalId } from './ids';
 import {
   canTransitionTicket,
+  hasCapability,
   isOperatorRole,
   isTicketStatus,
   type OperatorRole,
@@ -181,5 +183,104 @@ export function transitionTicket(request: TransitionTicketRequest): void {
         note: request.note?.trim() || null,
       }),
     );
+  });
+}
+
+export interface TicketListItem {
+  id: string;
+  customerName: string;
+  model: string;
+  boardRevision: string | null;
+  status: TicketStatus;
+  receivedAt: string;
+  intakeDescription: string | null;
+}
+
+export interface CreateTicketInput {
+  customerName: string;
+  customerPhone?: string;
+  model: string;
+  boardRevision: string;
+  serialNumber?: string;
+  intakeDescription: string;
+  symptom: string;
+}
+
+export function listTickets(): TicketListItem[] {
+  return getDatabase().getAllSync<TicketListItem>(`
+    SELECT ticket.id, customer.name AS customerName, device.model,
+      device.board_revision AS boardRevision, ticket.status,
+      ticket.received_at AS receivedAt, ticket.intake_description AS intakeDescription
+    FROM repair_tickets AS ticket
+    JOIN customers AS customer ON customer.id = ticket.customer_id
+    JOIN devices AS device ON device.id = ticket.device_id
+    WHERE ticket.archived_at IS NULL
+    ORDER BY ticket.received_at DESC
+    LIMIT 100
+  `);
+}
+
+export function createTicket(input: CreateTicketInput, operatorId: string): string {
+  if (!operatorId.trim()) throw new Error('اختر ملف مشغل فعالًا قبل استقبال جهاز.');
+  if (
+    [input.customerName, input.model, input.boardRevision, input.intakeDescription, input.symptom]
+      .some((value) => !value.trim())
+  ) {
+    throw new Error('اسم العميل والطراز ومراجعة اللوحة والوصف والعَرَض مطلوبة.');
+  }
+
+  const customerId = createLocalId('customer');
+  const deviceId = createLocalId('device');
+  const ticketId = createLocalId('ticket');
+  const symptomId = createLocalId('symptom');
+
+  return withTransaction((db) => {
+    const operator = db.getFirstSync<{ role: string; active: number }>(
+      'SELECT role, active FROM operators WHERE id = ?',
+      operatorId,
+    );
+    if (!operator || operator.active !== 1 || !isOperatorRole(operator.role) || !hasCapability(operator.role, 'tickets.intake')) {
+      throw new Error('يتطلب الاستقبال ملف مشغل فعالًا.');
+    }
+    db.runSync(
+      'INSERT INTO customers (id, name, phone) VALUES (?, ?, ?)',
+      customerId,
+      input.customerName.trim(),
+      input.customerPhone?.trim() || null,
+    );
+    db.runSync(
+      `INSERT INTO devices (id, customer_id, model, board_revision, serial_number)
+       VALUES (?, ?, ?, ?, ?)`,
+      deviceId,
+      customerId,
+      input.model.trim(),
+      input.boardRevision.trim(),
+      input.serialNumber?.trim() || null,
+    );
+    db.runSync(
+      `INSERT INTO repair_tickets
+       (id, customer_id, device_id, status, intake_description, created_by)
+       VALUES (?, ?, ?, 'intake', ?, ?)`,
+      ticketId,
+      customerId,
+      deviceId,
+      input.intakeDescription.trim(),
+      operatorId,
+    );
+    db.runSync(
+      `INSERT INTO symptoms (id, ticket_id, description, severity)
+       VALUES (?, ?, ?, 'medium')`,
+      symptomId,
+      ticketId,
+      input.symptom.trim(),
+    );
+    db.runSync(
+      `INSERT INTO audit_log (entity_type, entity_id, actor_id, action, detail)
+       VALUES ('repair_ticket', ?, ?, 'created', ?)`,
+      ticketId,
+      operatorId,
+      JSON.stringify({ model: input.model.trim(), symptom: input.symptom.trim() }),
+    );
+    return ticketId;
   });
 }
