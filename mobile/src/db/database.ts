@@ -1,7 +1,7 @@
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite';
 
 export const DATABASE_NAME = 'repairos-v3.db';
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const MIGRATION_V1 = `
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -961,6 +961,156 @@ END;
 
 `;
 
+const MIGRATION_V3 = `
+ALTER TABLE measurements ADD COLUMN recorded_by TEXT REFERENCES operators(id);
+ALTER TABLE risk_factors ADD COLUMN recorded_by TEXT REFERENCES operators(id);
+ALTER TABLE risk_assessments ADD COLUMN recorded_by TEXT REFERENCES operators(id);
+ALTER TABLE learning_notes ADD COLUMN recorded_by TEXT REFERENCES operators(id);
+ALTER TABLE part_usages ADD COLUMN recorded_by TEXT REFERENCES operators(id);
+ALTER TABLE repair_tickets ADD COLUMN created_by TEXT REFERENCES operators(id);
+ALTER TABLE donor_boards ADD COLUMN created_by TEXT REFERENCES operators(id);
+ALTER TABLE harvested_parts ADD COLUMN created_by TEXT REFERENCES operators(id);
+ALTER TABLE cases ADD COLUMN created_by TEXT REFERENCES operators(id);
+ALTER TABLE hypotheses ADD COLUMN created_by TEXT REFERENCES operators(id);
+ALTER TABLE donor_boards ADD COLUMN test_evidence TEXT;
+ALTER TABLE harvested_parts ADD COLUMN test_evidence TEXT;
+
+CREATE TRIGGER validate_measurement_correction
+BEFORE INSERT ON measurements
+WHEN NEW.correction_of IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM measurements AS source
+  WHERE source.id = NEW.correction_of
+    AND source.ticket_id = NEW.ticket_id
+    AND source.case_id IS NEW.case_id
+    AND source.model = NEW.model
+    AND source.board_revision = NEW.board_revision
+    AND source.test_point = NEW.test_point
+    AND source.mode = NEW.mode
+    AND source.board_state = NEW.board_state
+    AND source.unit = NEW.unit
+    AND NOT EXISTS (
+      SELECT 1 FROM measurements AS correction
+      WHERE correction.correction_of = source.id
+    )
+)
+BEGIN
+  SELECT RAISE(ABORT, 'measurement correction must match the latest reading context');
+END;
+
+CREATE TRIGGER validate_donor_part_usage
+BEFORE INSERT ON part_usages
+WHEN EXISTS (
+  SELECT 1 FROM part_usages WHERE harvested_part_id = NEW.harvested_part_id
+) OR NOT EXISTS (
+  SELECT 1 FROM harvested_parts
+  WHERE id = NEW.harvested_part_id AND state = 'tested_good'
+    AND length(trim(COALESCE(test_evidence, ''))) > 0
+) OR NOT EXISTS (
+  SELECT 1 FROM repair_tickets
+  WHERE id = NEW.ticket_id AND status = 'in_repair' AND archived_at IS NULL
+)
+BEGIN
+  SELECT RAISE(ABORT, 'donor part must be verified, unused, and linked to active repair');
+END;
+
+CREATE TRIGGER require_quality_check_during_qc
+BEFORE INSERT ON quality_checks
+WHEN NOT EXISTS (
+  SELECT 1 FROM repair_tickets
+  WHERE id = NEW.ticket_id AND status = 'qc' AND archived_at IS NULL
+)
+BEGIN
+  SELECT RAISE(ABORT, 'quality checks can only be recorded during QC');
+END;
+
+CREATE TRIGGER validate_case_status_transition
+BEFORE UPDATE OF status ON cases
+WHEN NEW.status <> OLD.status AND NOT (
+  (OLD.status = 'open' AND NEW.status IN ('parked','solved')) OR
+  (OLD.status = 'parked' AND NEW.status IN ('open','solved'))
+)
+BEGIN
+  SELECT RAISE(ABORT, 'invalid case status transition');
+END;
+
+CREATE TRIGGER require_case_solution_evidence
+BEFORE UPDATE OF status ON cases
+WHEN NEW.status = 'solved' AND (
+  length(trim(COALESCE(NEW.summary, ''))) = 0 OR NOT (
+    EXISTS (
+      SELECT 1 FROM hypotheses
+      WHERE case_id = NEW.id AND status = 'confirmed'
+        AND length(trim(COALESCE(evidence, ''))) > 0
+    ) OR EXISTS (
+      SELECT 1 FROM measurements
+      WHERE case_id = NEW.id AND length(trim(conditions)) > 0
+    )
+  )
+)
+BEGIN
+  SELECT RAISE(ABORT, 'solved case requires a summary and documented evidence');
+END;
+
+CREATE TRIGGER prevent_case_delete
+BEFORE DELETE ON cases
+BEGIN
+  SELECT RAISE(ABORT, 'cases are retained as workshop history');
+END;
+
+CREATE TRIGGER validate_hypothesis_status_transition
+BEFORE UPDATE OF status ON hypotheses
+WHEN NEW.status <> OLD.status AND NOT (
+  OLD.status = 'untested' AND NEW.status IN ('confirmed','rejected')
+  AND length(trim(COALESCE(NEW.evidence, ''))) > 0
+  AND EXISTS (SELECT 1 FROM cases WHERE id = NEW.case_id AND status = 'open')
+)
+BEGIN
+  SELECT RAISE(ABORT, 'hypothesis result requires evidence on an open case');
+END;
+
+CREATE TRIGGER prevent_hypothesis_delete
+BEFORE DELETE ON hypotheses
+BEGIN
+  SELECT RAISE(ABORT, 'hypotheses are retained as workshop history');
+END;
+
+CREATE TRIGGER prevent_learning_note_update
+BEFORE UPDATE ON learning_notes
+BEGIN
+  SELECT RAISE(ABORT, 'learning notes are append-only');
+END;
+
+CREATE TRIGGER prevent_learning_note_delete
+BEFORE DELETE ON learning_notes
+BEGIN
+  SELECT RAISE(ABORT, 'learning notes are append-only');
+END;
+
+CREATE TRIGGER prevent_risk_factor_update
+BEFORE UPDATE ON risk_factors
+BEGIN
+  SELECT RAISE(ABORT, 'risk factors are append-only');
+END;
+
+CREATE TRIGGER prevent_risk_factor_delete
+BEFORE DELETE ON risk_factors
+BEGIN
+  SELECT RAISE(ABORT, 'risk factors are append-only');
+END;
+
+CREATE TRIGGER prevent_risk_assessment_update
+BEFORE UPDATE ON risk_assessments
+BEGIN
+  SELECT RAISE(ABORT, 'risk assessments are append-only');
+END;
+
+CREATE TRIGGER prevent_risk_assessment_delete
+BEFORE DELETE ON risk_assessments
+BEGIN
+  SELECT RAISE(ABORT, 'risk assessments are append-only');
+END;
+`;
+
 let database: SQLiteDatabase | null = null;
 
 export function getDatabase(): SQLiteDatabase {
@@ -978,6 +1128,7 @@ export function getDatabase(): SQLiteDatabase {
     const migrations: Record<number, string> = {
       1: MIGRATION_V1,
       2: MIGRATION_V2,
+      3: MIGRATION_V3,
     };
 
     for (let nextVersion = version + 1; nextVersion <= SCHEMA_VERSION; nextVersion += 1) {

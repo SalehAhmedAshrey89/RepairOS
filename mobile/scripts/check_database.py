@@ -131,11 +131,33 @@ def test_v1_upgrade_preserves_measurement_history() -> None:
     )
 
     apply_migration(connection, 2)
+    apply_migration(connection, 3)
 
     connection.execute("INSERT INTO operators(id, display_name, role) VALUES ('owner', 'Owner', 'owner')")
     assert connection.execute(
         "SELECT correction_of FROM measurements WHERE id = 'm2'"
     ).fetchone() == ("m1",)
+    expect_integrity_error(
+        "second correction of the same reading",
+        lambda: connection.execute(
+            """INSERT INTO measurements(
+                 id, ticket_id, model, board_revision, test_point, mode, board_state,
+                 tool, conditions, value, unit, correction_of, measured_at
+               ) VALUES (
+                 'm2b', 'ticket', 'Phone X', 'A1', 'PP_VBAT', 'DC', 'powered',
+                 'DMM-01', 'room temperature', 4.3, 'V', 'm1', '2026-12-21'
+               )"""
+        ),
+    )
+    connection.execute(
+        """INSERT INTO measurements(
+             id, ticket_id, model, board_revision, test_point, mode, board_state,
+             tool, conditions, value, unit, correction_of, measured_at
+           ) VALUES (
+             'm2-correction', 'ticket', 'Phone X', 'A1', 'PP_VBAT', 'DC', 'powered',
+             'DMM-02', 'probe reseated', 4.25, 'V', 'm2', '2026-12-21'
+           )"""
+    )
     assert connection.execute(
         "SELECT direction, quantity FROM stock_movements WHERE id = 'legacy-adjust'"
     ).fetchone() == ("legacy_adjust", 2.0)
@@ -182,6 +204,7 @@ def test_workflow_and_immutable_data_guards() -> None:
     connection.execute("PRAGMA foreign_keys = ON")
     apply_migration(connection, 1)
     apply_migration(connection, 2)
+    apply_migration(connection, 3)
     seed_ticket(connection)
     connection.execute(
         "INSERT INTO operators(id, display_name, role) VALUES ('tech', 'Technician', 'technician')"
@@ -320,6 +343,56 @@ def test_workflow_and_immutable_data_guards() -> None:
         "UPDATE repair_tickets SET status = 'in_repair', updated_by = 'owner' WHERE id = 'ticket'"
     )
     expect_integrity_error(
+        "quality check outside QC",
+        lambda: connection.execute(
+            """INSERT INTO quality_checks(
+                 id, ticket_id, check_key, label, result, required, inspector_id
+               ) VALUES ('qc-wrong-stage', 'ticket', 'stage', 'Stage', 'pass', 1, 'owner')"""
+        ),
+    )
+    connection.execute(
+        """INSERT INTO donor_boards(id, model, board_revision, state, location)
+           VALUES ('donor', 'Phone X', 'A1', 'tested_good', 'Shelf A')"""
+    )
+    connection.execute(
+        """INSERT INTO harvested_parts(
+             id, donor_board_id, reference, state, location, test_evidence
+           ) VALUES (
+             'harvested', 'donor', 'U2101', 'tested_good', 'Bin 2', 'Diode check passed'
+           )"""
+    )
+    connection.execute(
+        """INSERT INTO part_usages(id, harvested_part_id, ticket_id, operation, note)
+           VALUES ('usage-1', 'harvested', 'ticket', 'replace', 'Verified replacement')"""
+    )
+    expect_integrity_error(
+        "reuse of one harvested part",
+        lambda: connection.execute(
+            """INSERT INTO part_usages(id, harvested_part_id, ticket_id, operation, note)
+               VALUES ('usage-2', 'harvested', 'ticket', 'replace', 'Duplicate use')"""
+        ),
+    )
+    connection.execute(
+        """INSERT INTO risk_factors(id, ticket_id, factor_key, factor_label, points, evidence, source_type)
+           VALUES ('risk-factor', 'ticket', 'liquid', 'Liquid evidence', 30, 'Corrosion', 'symptom')"""
+    )
+    connection.execute(
+        """INSERT INTO risk_assessments(id, ticket_id, score, level, confidence, sample_count)
+           VALUES ('risk', 'ticket', 30, 'medium', 'low_confidence', 0)"""
+    )
+    connection.execute(
+        """INSERT INTO learning_notes(id, ticket_id, category, assumption, truth, early_check)
+           VALUES ('lesson', 'ticket', 'failure', 'Assumption', 'Finding', 'Early test')"""
+    )
+    expect_integrity_error(
+        "risk factor update",
+        lambda: connection.execute("UPDATE risk_factors SET points = 50 WHERE id = 'risk-factor'"),
+    )
+    expect_integrity_error(
+        "learning note deletion",
+        lambda: connection.execute("DELETE FROM learning_notes WHERE id = 'lesson'"),
+    )
+    expect_integrity_error(
         "stock issue greater than available quantity",
         lambda: connection.execute(
             """INSERT INTO stock_movements(
@@ -385,6 +458,14 @@ def test_workflow_and_immutable_data_guards() -> None:
                exclusions = 'Battery', exclusion_reasons = 'Battery tested',
                next_hypothesis = 'Inspect enable path'
            WHERE id = 'case'"""
+    )
+    expect_integrity_error(
+        "solve case without evidence",
+        lambda: connection.execute("UPDATE cases SET status = 'solved' WHERE id = 'case'"),
+    )
+    expect_integrity_error(
+        "case deletion",
+        lambda: connection.execute("DELETE FROM cases WHERE id = 'case'"),
     )
     expect_integrity_error(
         "ready without required quality checks",
