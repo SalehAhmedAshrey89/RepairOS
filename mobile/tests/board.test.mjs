@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boardStats, percentile } from '../.test-build/board.js';
+import { boardStats, groupBoardSamples, percentile } from '../.test-build/board.js';
 
 const key = {
   model: 'Phone X',
@@ -40,6 +40,34 @@ test('BoardView uses only verified samples matching the complete board key', () 
 test('BoardView reports insufficient data below five valid samples', () => {
   const result = boardStats([sample(1), sample(2), sample(3), sample(4)], key);
   assert.deepEqual(result, { status: 'insufficient', count: 4, median: null, p10: null, p90: null });
+});
+
+test('BoardView groups samples only by the complete board match key', () => {
+  const distinctKeys = [
+    { model: 'Phone Y' },
+    { boardRevision: 'B2' },
+    { testPoint: 'PP_VDD' },
+    { mode: 'resistance' },
+    { boardState: 'unpowered' },
+    { unit: 'mV' },
+  ];
+  const summaries = groupBoardSamples([
+    sample(1),
+    sample(2),
+    sample(3),
+    sample(4),
+    sample(5),
+    ...distinctKeys.map((overrides, index) => sample(100 + index, overrides)),
+    { ...sample(6), verifiedGood: false },
+  ]);
+
+  assert.equal(summaries.length, distinctKeys.length + 1);
+  assert.equal(summaries[0].stats.status, 'field_data');
+  assert.equal(summaries[0].stats.count, 5);
+  for (const summary of summaries.slice(1)) {
+    assert.equal(summary.stats.status, 'insufficient');
+    assert.equal(summary.stats.count, 1);
+  }
 });
 
 test('percentile rejects out-of-range values', () => {

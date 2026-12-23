@@ -13,6 +13,38 @@ export interface BoardMatchKey {
   unit: string;
 }
 
+export interface BoardGroupSummary {
+  key: BoardMatchKey;
+  stats: ReturnType<typeof boardStats>;
+}
+
+export function groupBoardSamples(samples: BoardSample[]): BoardGroupSummary[] {
+  const groups = new Map<string, { key: BoardMatchKey; samples: BoardSample[] }>();
+
+  for (const sample of samples) {
+    const key = sample.key;
+    const groupId = JSON.stringify([
+      key.model,
+      key.boardRevision,
+      key.testPoint,
+      key.mode,
+      key.boardState,
+      key.unit,
+    ]);
+    const group = groups.get(groupId);
+    if (group) {
+      group.samples.push(sample);
+    } else {
+      groups.set(groupId, { key, samples: [sample] });
+    }
+  }
+
+  return [...groups.values()].map(({ key, samples: groupSamples }) => ({
+    key,
+    stats: boardStats(groupSamples, key),
+  }));
+}
+
 export function percentile(sortedValues: number[], percentileValue: number): number | null {
   if (percentileValue < 0 || percentileValue > 1) {
     throw new RangeError('Percentile must be between 0 and 1.');
