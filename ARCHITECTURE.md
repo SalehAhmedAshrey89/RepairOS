@@ -23,9 +23,11 @@ flowchart TB
     UI --> FILES
 ```
 
-The application is offline-first and single-device/single-user. SQLite is the
-source of truth. No network service, remote synchronization, analytics, or
-external AI is part of the current runtime.
+The application is hybrid offline-first and single-device/single-user. SQLite
+is the only workshop-data store and source of truth. Supabase Auth may be added
+only as an optional identity provider: it must not be required for local use,
+and no fault, measurement, part, or repair-history data may be synchronized or
+sent to Supabase. Analytics and external AI are not part of the current runtime.
 
 ## Code boundaries
 
@@ -60,6 +62,8 @@ field reference. Donor boards and harvested parts retain provenance.
 ## Local data and trust boundaries
 
 - SQLite is private to the application installation and has no synchronization.
+  Supabase Auth is an optional future identity boundary, not a repair-data
+  synchronization service; local use remains fully available without a login.
 - Operator profiles organize workflow and accountability; they are not login
   credentials or a security boundary against the device owner.
 - SQLite and local backup files are not encrypted in this release. Do not enter
