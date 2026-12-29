@@ -19,6 +19,7 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="index" options={{ title: 'نظرة عامة' }} />
       <Tabs.Screen name="tickets" options={{ title: 'التذاكر' }} />
+      <Tabs.Screen name="risk" options={{ title: 'المخاطر' }} />
       <Tabs.Screen name="cases" options={{ title: 'Case Lab' }} />
       <Tabs.Screen name="board" options={{ title: 'ذكاء البورد' }} />
       <Tabs.Screen name="more" options={{ title: 'المزيد' }} />

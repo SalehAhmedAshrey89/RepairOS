@@ -26,10 +26,10 @@ export function validateMeasurement(input: MeasurementContext): string | null {
   if (requiredText.some((value) => !value.trim())) {
     return 'يرجى إدخال نموذج اللوحة ومراجعتها ونقطة الاختبار والوضع والحالة والأداة وظروف الاختبار.';
   }
-  if (!Number.isFinite(input.value) || input.value < 0) {
-    return 'يجب أن تكون قيمة القياس رقمًا موجبًا أو صفرًا.';
+  if (!Number.isFinite(input.value)) {
+    return 'يجب أن تكون قيمة القياس رقمًا محدودًا صالحًا.';
   }
-  if (!input.measuredAt) {
+  if (!input.measuredAt || !Number.isFinite(Date.parse(input.measuredAt))) {
     return 'يجب تحديد وقت القياس.';
   }
   return null;
